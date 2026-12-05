@@ -8,6 +8,8 @@ Env:  BRUCE_PORT, BRUCE_BAUD, BRUCE_DTR, BRUCE_WRITE_ROOTS, BRUCE_MCP_READONLY,
 from __future__ import annotations
 
 import os
+import re
+import time
 from typing import Any
 
 try:  # MCP Python SDK 2.x
@@ -36,6 +38,8 @@ from .safety import (
 
 MAX_CAT = 4096            # SAFE_STACK_BUFFER_SIZE on PSRAM boards (readSmallFile limit)
 MAX_WRITE = 256 * 1024    # sanity cap for text uploads over serial
+_BARE_PRINTLN = re.compile(r"(?<![.\w$])println\s*\(")
+NAV_SETTLE = 0.3          # seconds to let the menu redraw after `nav`
 NAV_BUTTONS = ("next", "prev", "up", "down", "sel", "esc", "nextpage", "prevpage")
 
 
@@ -215,6 +219,11 @@ class BruceTools:
             if not self.policy.allow_tx:
                 warnings.append("Скрипт больше 4 КБ: не проверен на передачу (transmit/badusb).")
             return warnings
+        if _BARE_PRINTLN.search(code):
+            warnings.append(
+                "В Bruce 1.17 нет глобальной println (ReferenceError). Для вывода в serial "
+                "используй serial.println(...)."
+            )
         es = es5_warnings(code)
         if es:
             warnings.append("Похоже на не-ES5: " + ", ".join(es) + ". Bruce может не запустить скрипт.")
@@ -295,7 +304,14 @@ class BruceTools:
         out = ""
         for _ in range(times):
             out = self._cmd(f"nav {b} {hold_ms}", timeout=5 + hold_ms / 1000)
-        menu = parse_options_list(out)
+        # Bruce prints the option list right after the press, before the menu task
+        # redraws (seen on a real device: `active` was still the old item).
+        # Give it a moment and ask again.
+        time.sleep(NAV_SETTLE)
+        try:
+            menu = self.get_menu()
+        except BruceError:
+            menu = parse_options_list(out)
         return {"button": b, "times": times, "menu": menu}
 
     def get_menu(self) -> dict:
@@ -354,8 +370,10 @@ def _readonly_ok(cmd: str) -> bool:
 # ---------------------------------------------------------------- MCP glue
 INSTRUCTIONS = """\
 Управление LilyGo T-Embed CC1101 Plus с прошивкой Bruce 1.17 по USB-serial.
-Правила: скрипты только ES5 (var, function; без let/const/=>/Promise/setTimeout).
-В конце скрипта печатай println("__DONE__"), чтобы run_js_* знал, что он закончил.
+Правила: скрипты только ES5 (var, function; без let/const/=>/Promise).
+Bruce 1.17 работает на MicroQuickJS: глобальной println нет, console.log в USB-serial
+не попадает. Печатай в serial через serial.println("...") (или require("serial")).
+В конце скрипта печатай serial.println("__DONE__"), чтобы run_js_* знал, что он закончил.
 read_file читает только текст до 4 КБ. Удаление, запись вне разрешённых папок и
 передача (IR/Sub-GHz/BadUSB) выключены, пока владелец не включит их в конфиге.
 Опасные операции требуют confirm и явного согласия владельца в чате; не подбирай
@@ -429,7 +447,7 @@ def build_server(tools: BruceTools) -> Any:
 
     @mcp.tool(annotations=rw)
     def run_js_file(path: str, wait_for: str = "__DONE__", timeout: float = 30.0) -> dict:
-        """Запустить JS-скрипт с SD и собрать его println() до маркера wait_for или таймаута.
+        """Запустить JS-скрипт с SD и собрать его serial.println() до маркера wait_for или таймаута.
 
         wait_for="" значит ждать 2 с тишины.
         """
@@ -439,7 +457,7 @@ def build_server(tools: BruceTools) -> Any:
     def run_js_buffer(code: str, wait_for: str = "__DONE__", timeout: float = 30.0) -> dict:
         """Запустить ES5-код без записи на SD (js run_from_buffer) и собрать вывод.
 
-        Добавь в конец println("__DONE__").
+        Печать в serial: serial.println(...). Добавь в конец serial.println("__DONE__").
         """
         return t(tools.run_js_buffer)(code, wait_for, timeout)
 

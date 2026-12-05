@@ -9,7 +9,7 @@ Protocol facts (Bruce 1.17, src/core/serialcmds.cpp and serial_commands/*):
   ``Reading input data from serial buffer until EOF`` and then read lines
   until a line that is exactly ``EOF`` or 5 s of silence.
 * JS scripts run in their own task: the prompt comes right away, the
-  script's ``println()`` output arrives later.
+  script's ``serial.println()`` output arrives later.
 """
 
 from __future__ import annotations
