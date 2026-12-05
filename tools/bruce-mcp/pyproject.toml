@@ -1,6 +1,6 @@
 [project]
 name = "bruce-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP server: control a Bruce 1.17 device (LilyGo T-Embed CC1101 Plus) over USB serial"
 readme = "README.md"
 requires-python = ">=3.10"

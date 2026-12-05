@@ -74,7 +74,7 @@ class BruceLink:
         settle: float = 0.25,
         chunk_size: int = 64,
         chunk_delay: float = 0.005,
-        dtr: bool = False,
+        dtr: bool = True,
     ) -> None:
         self.port = port
         self.baudrate = baudrate
@@ -83,6 +83,7 @@ class BruceLink:
         self.chunk_delay = chunk_delay
         self.dtr = dtr
         self._ser: serial.Serial | None = None
+        self._opened_at = 0.0
         self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ port
@@ -118,8 +119,10 @@ class BruceLink:
             s.write_timeout = 3
             s.rtscts = False
             s.dsrdtr = False
-            # ESP32-S3 USB-Serial-JTAG can reset on DTR/RTS changes: keep RTS low,
-            # DTR low by default (BRUCE_DTR=1 if a TinyUSB build waits for DTR).
+            # ESP32-S3 USB-Serial-JTAG resets the chip in the state DTR=0, RTS=1.
+            # macOS raises both lines on open and pyserial then sets DTR before RTS,
+            # so DTR=False would pass through exactly that state (a reboot was seen
+            # on a real T-Embed). Keep DTR high and drop only RTS (BRUCE_DTR=0 to undo).
             s.dtr = self.dtr
             s.rts = False
             try:
@@ -130,7 +133,10 @@ class BruceLink:
                     "(screen, Arduino IDE, tio) или устройство в режиме Mass Storage."
                 ) from e
             self._ser = s
-            self._drain()
+            self._opened_at = time.monotonic()
+            # On macOS opening the port can reset the ESP32-S3 (seen on a real
+            # T-Embed): wait until the boot log goes quiet before the first command.
+            self._drain(quiet=0.8, max_time=8.0)
 
     def close(self) -> None:
         with self._lock:
@@ -225,6 +231,15 @@ class BruceLink:
 
     # ------------------------------------------------------------- commands
     def command(self, cmd: str, timeout: float = 5.0, prompt_anywhere: bool = False) -> CommandResult:
+        res = self._command_once(cmd, timeout, prompt_anywhere)
+        if not res.prompt_seen and time.monotonic() - self._opened_at < 20:
+            # Probably the device was still booting after the port opened: retry once.
+            with self._lock:
+                self._drain(quiet=0.8, max_time=8.0)
+            res = self._command_once(cmd, timeout, prompt_anywhere)
+        return res
+
+    def _command_once(self, cmd: str, timeout: float, prompt_anywhere: bool) -> CommandResult:
         """Send one CLI line and return its output.
 
         prompt_anywhere=True is for JS: the script's own output may follow the

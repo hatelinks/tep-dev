@@ -173,3 +173,19 @@ def test_noise_before_command(tools, dev):
     dev.println("[I] some async log line")  # stale noise must be drained
     r = tools.read_file("/scripts/hello.js")
     assert "async log" not in r["content"]
+
+
+def test_boot_after_open(dev):
+    """First command lands while the device reboots after port open: retried once."""
+    from bruce_mcp.link import BruceLink
+    from bruce_mcp.safety import Policy
+    from bruce_mcp.server import BruceTools
+
+    link = BruceLink(port=dev.port, settle=0.1, chunk_delay=0)
+    try:
+        link.open()
+        dev.reboot(1.5)  # reset happens just after open, as on the real Mac
+        s = BruceTools(link, Policy()).status()
+        assert "1.17" in s["info"]
+    finally:
+        link.close()
