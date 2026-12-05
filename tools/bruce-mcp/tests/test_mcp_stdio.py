@@ -41,7 +41,7 @@ async def _session(port):
             names = {t.name for t in tools.tools}
             listing = _payload(await s.call_tool("list_dir", {"path": "/scripts"}))
             denied = await s.call_tool("delete", {"path": "/scripts/hello.js", "confirm": "DELETE /scripts/hello.js"})
-            wrote = _payload(await s.call_tool("write_file", {"path": "/scripts/m.js", "content": "println(\"__DONE__\");\n"}))
+            wrote = _payload(await s.call_tool("write_file", {"path": "/scripts/m.js", "content": "serial.println(\"__DONE__\");\n"}))
             ran = _payload(await s.call_tool("run_js_file", {"path": "/scripts/m.js", "timeout": 5}))
             return names, listing, denied, wrote, ran
 

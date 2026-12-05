@@ -23,7 +23,7 @@ def test_list_dir(tools, dev):
 
 def test_read_file(tools, dev):
     r = tools.read_file("/scripts/hello.js")
-    assert r["content"] == 'println("hi");\nprintln("__DONE__");\n'
+    assert r["content"] == 'serial.println("hi");\nserial.println("__DONE__");\n'
     assert "warning" not in r
 
 
@@ -104,22 +104,32 @@ def test_run_js_file(tools, dev):
 
 
 def test_run_js_buffer(tools, dev):
-    r = tools.run_js_buffer('println("one");\nprintln("two");\nprintln("__DONE__");\n', timeout=5)
+    r = tools.run_js_buffer(
+        'serial.println("one");\nserial.println("two");\nserial.println("__DONE__");\n', timeout=5
+    )
     assert r["marker_found"] is True
     assert "one" in r["output"] and "two" in r["output"]
     assert "Reading input data" not in r["output"]
 
 
 def test_run_js_es6_warning_and_tx_block(tools, dev):
-    r = tools.run_js_buffer('let a = 1;\nprintln("__DONE__");', timeout=5)
+    r = tools.run_js_buffer('let a = 1;\nserial.println("__DONE__");', timeout=5)
     assert any("let" in w for w in r["warnings"])
     with pytest.raises(PolicyError):
         tools.run_js_buffer('var ir = require("ir"); ir.transmitFile("/infrared/a.ir");')
 
 
 def test_run_js_no_marker(tools, dev):
-    r = tools.run_js_buffer('println("only");', wait_for="", timeout=5)
+    r = tools.run_js_buffer('serial.println("only");', wait_for="", timeout=5)
     assert "only" in r["output"]
+
+
+def test_bare_println_warns(tools, dev):
+    r = tools.run_js_buffer('println("hi");', wait_for="", timeout=3)
+    assert any("serial.println" in w for w in r["warnings"])
+    assert "ReferenceError" in r["output"]
+    r = tools.run_js_buffer('serial.println("__DONE__");', timeout=3)
+    assert "warnings" not in r
 
 
 def test_nav_and_menu(tools, dev):

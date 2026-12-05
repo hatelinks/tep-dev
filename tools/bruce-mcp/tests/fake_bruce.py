@@ -21,7 +21,7 @@ class FakeBruce:
         tty.setraw(self.slave)
         tty.setraw(self.master)
         self.port = os.ttyname(self.slave)
-        self.files: dict[str, bytes] = {"/scripts/hello.js": b'println("hi");\nprintln("__DONE__");\n'}
+        self.files: dict[str, bytes] = {"/scripts/hello.js": b'serial.println("hi");\nserial.println("__DONE__");\n'}
         self.dirs: set[str] = {"/", "/scripts"}
         self.commands: list[str] = []
         self.menu = ("Main Menu", ["WiFi", "BLE", "RF", "RFID", "IR", "Files"], 0)
@@ -232,11 +232,16 @@ class FakeBruce:
             self.println((">" if i == cur else " ") + f"{i} - {o}")
 
     def _script(self, code: str):
-        msgs = re.findall(r'println\("([^"]*)"\)', code)
+        # Bruce 1.17 = MicroQuickJS: only serial.println reaches USB serial,
+        # a bare println() is a ReferenceError.
+        calls = re.findall(r'((?:serial\.)?)println\("([^"]*)"\)', code)
 
         def run() -> None:
             time.sleep(0.05)  # script task starts a bit after the prompt
-            for m in msgs:
+            for prefix, m in calls:
+                if not prefix:
+                    self.println("ReferenceError: variable 'println' is not defined")
+                    return
                 self.println(m)
                 time.sleep(0.02)
 
