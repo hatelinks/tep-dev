@@ -136,6 +136,9 @@ _RULES: list[tuple[str, str, str]] = [
     # protocol commands that would desync the bridge
     (r"^storage (write|ymodem)\b", USE_TOOL, "используй инструмент write_file (протокол с EOF)"),
     (r"^(js|run|interpret|interpreter) run_from_buffer\b", USE_TOOL, "используй run_js_buffer"),
+    (r"^(js|run|interpret|interpreter) exit$", SAFE, ""),
+    (r"^(js|run|interpret|interpreter)\b", USE_TOOL,
+     "запуск JS только через run_js_file (там проверка на передачу)"),
     # destructive
     (r"^factory_reset\b", DESTRUCTIVE, "сброс к заводским настройкам"),
     (r"\bformat\b", DESTRUCTIVE, "форматирование"),

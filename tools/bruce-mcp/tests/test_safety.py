@@ -66,6 +66,11 @@ def test_destructive_confirm():
     ("settings", SAFE),
     ("storage write /a 10", USE_TOOL),
     ("js run_from_buffer 10", USE_TOOL),
+    ("js /scripts/tx.js", USE_TOOL),
+    ("js run_from_file /scripts/tx.js", USE_TOOL),
+    ("run /scripts/tx.js", USE_TOOL),
+    ("interpreter /scripts/tx.js", USE_TOOL),
+    ("js exit", SAFE),
     ("subghz jammer", FORBIDDEN),
     ("rf JAM 433", FORBIDDEN),
 ])
