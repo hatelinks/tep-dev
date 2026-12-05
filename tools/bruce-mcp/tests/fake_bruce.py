@@ -26,9 +26,16 @@ class FakeBruce:
         self.commands: list[str] = []
         self.menu = ("Main Menu", ["WiFi", "BLE", "RF", "RFID", "IR", "Files"], 0)
         self._buf = b""
+        self.booting_until = 0.0
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._run, daemon=True)
         self._t.start()
+
+    def reboot(self, seconds: float) -> None:
+        """Simulate the reset that happens when macOS opens the port."""
+        self.booting_until = time.monotonic() + seconds
+        self.println("ESP-ROM:esp32s3-20210327")
+        self.println("rst:0x15 (USB_UART_CHIP_RESET),boot:0x2b (SPI_FAST_FLASH_BOOT)")
 
     # --------------------------------------------------------------- io
     def close(self) -> None:
@@ -72,6 +79,9 @@ class FakeBruce:
             line = self.read_line(0.1)
             if line is None:
                 continue
+            if time.monotonic() < self.booting_until:
+                self.println("[  830][E][vfs_api.cpp:24] open(): does not start with /")
+                continue  # still booting: the CLI task is not up yet
             self.commands.append(line)
             self.println("COMMAND: " + line)
             after = self.handle(line.strip())

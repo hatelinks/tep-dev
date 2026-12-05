@@ -486,7 +486,7 @@ def make_tools_from_env() -> BruceTools:
     link = BruceLink(
         port=os.environ.get("BRUCE_PORT") or None,
         baudrate=int(os.environ.get("BRUCE_BAUD", "115200")),
-        dtr=os.environ.get("BRUCE_DTR", "").strip().lower() in {"1", "true", "yes", "on"},
+        dtr=os.environ.get("BRUCE_DTR", "1").strip().lower() not in {"0", "false", "no", "off"},
     )
     return BruceTools(link, Policy.from_env())
 
