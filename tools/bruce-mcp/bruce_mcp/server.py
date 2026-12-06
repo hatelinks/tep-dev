@@ -1,6 +1,6 @@
 """MCP server: drive a Bruce 1.17 device over USB serial.
 
-Run:  bruce-mcp            (stdio transport, for Claude Desktop / Claude Code)
+Run:  bruce-mcp            (stdio transport, for any MCP client)
 Env:  BRUCE_PORT, BRUCE_BAUD, BRUCE_DTR, BRUCE_WRITE_ROOTS, BRUCE_MCP_READONLY,
       BRUCE_MCP_ALLOW_DESTRUCTIVE, BRUCE_MCP_ALLOW_TX
 """
@@ -55,8 +55,8 @@ class BruceTools:
         res = self.link.command(cmd, timeout)
         if not res.prompt_seen:
             raise BruceError(
-                f"Нет ответа на `{cmd}` за {timeout} с. Устройство занято (открыт диалог, "
-                "идёт скрипт?) или порт не тот. Получено: " + res.output[-300:]
+                f"No response to `{cmd}` within {timeout} s. The device is busy (dialog open, "
+                "script running?) or wrong port. Received: " + res.output[-300:]
             )
         return res.output
 
@@ -83,36 +83,36 @@ class BruceTools:
         if not entries:
             st = self._stat(path)
             if st is None:
-                raise BruceError(f"Папка {path} не найдена (или SD не смонтирована)")
+                raise BruceError(f"Folder {path} not found (or SD not mounted)")
             if not st["dir"]:
-                raise BruceError(f"{path} это файл, а не папка")
+                raise BruceError(f"{path} is a file, not a folder")
         return {"path": path, "entries": entries}
 
     def stat(self, path: str) -> dict:
         path = normalize_path(path)
         st = self._stat(path)
         if st is None:
-            raise BruceError(f"{path} не найден")
+            raise BruceError(f"{path} not found")
         return {"path": path, **st}
 
     def read_file(self, path: str) -> dict:
         path = normalize_path(path)
         st = self._stat(path)
         if st is None:
-            raise BruceError(f"{path} не найден")
+            raise BruceError(f"{path} not found")
         if st["dir"]:
-            raise BruceError(f"{path} это папка, используй list_dir")
+            raise BruceError(f"{path} is a folder, use list_dir")
         if st["size"] > MAX_CAT:
             # Bruce would show a blocking "File is too big" dialog on screen.
             raise BruceError(
-                f"{path}: {st['size']} байт, а serial `cat` в Bruce 1.17 читает только до {MAX_CAT}. "
-                "Большие файлы: Files → Mass Storage или WebUI."
+                f"{path}: {st['size']} bytes, but serial `cat` in Bruce 1.17 reads at most {MAX_CAT}. "
+                "For large files use Files → Mass Storage or the WebUI."
             )
         if st["size"] == 0:
             return {"path": path, "size": 0, "content": ""}
         body, ok = self.link.command_bytes(f"cat {quote_arg(path)}", timeout=10)
         if not ok:
-            raise BruceError(f"Не дождался конца вывода `cat {path}`")
+            raise BruceError(f"Did not see the end of the `cat {path}` output")
         if body.endswith(b"\r\n"):
             body = body[:-2]
         elif body.endswith(b"\n"):
@@ -121,11 +121,11 @@ class BruceTools:
         result: dict[str, Any] = {"path": path, "size": st["size"], "content": text}
         if len(body) != st["size"]:
             result["warning"] = (
-                f"Получено {len(body)} байт, а размер файла {st['size']}: возможна примесь логов "
-                "или бинарные данные."
+                f"Received {len(body)} bytes but the file size is {st['size']}: possible log noise "
+                "or binary data."
             )
         if "�" in text:
-            result["warning"] = "Файл похож на бинарный: serial-канал отдаёт только текст."
+            result["warning"] = "The file looks binary: the serial channel carries text only."
         return result
 
     def write_file(
@@ -138,24 +138,24 @@ class BruceTools:
         path = normalize_path(path)
         self.policy.check_write(path, allow_outside_roots)
         if not content:
-            raise BruceError("Пустой файл записать нельзя: Bruce 1.17 игнорирует пустой ввод.")
+            raise BruceError("Cannot write an empty file: Bruce 1.17 ignores empty input.")
         if "\x00" in content:
-            raise BruceError("Только текст: нулевые байты по serial не передать.")
+            raise BruceError("Text only: null bytes cannot be sent over serial.")
         data = content.encode("utf-8")
         if len(data) > MAX_WRITE:
-            raise BruceError(f"Слишком большой файл ({len(data)} байт), предел {MAX_WRITE}.")
+            raise BruceError(f"File too large ({len(data)} bytes), limit {MAX_WRITE}.")
         lines = content.split("\n")
         if content.endswith("\n"):
             lines = lines[:-1]
         if any(line.rstrip("\r") == "EOF" for line in lines):
-            raise BruceError("В файле есть строка `EOF`: Bruce воспримет её как конец передачи.")
+            raise BruceError("The file contains a line `EOF`: Bruce would treat it as the end of the transfer.")
 
         st = self._stat(path)
         if st is not None:
             if st["dir"]:
-                raise BruceError(f"{path} это папка")
+                raise BruceError(f"{path} is a folder")
             if not overwrite:
-                raise BruceError(f"{path} уже существует ({st['size']} байт). Передай overwrite=true.")
+                raise BruceError(f"{path} already exists ({st['size']} bytes). Pass overwrite=true.")
 
         expected = data if content.endswith("\n") else data + b"\n"
         size_hint = len(expected) + len(lines) + 64
@@ -163,15 +163,15 @@ class BruceTools:
             f"storage write {quote_arg(path)} {size_hint}", lines, timeout=30 + len(data) / 2000
         )
         if "File written" not in res.output:
-            raise BruceError("Bruce не подтвердил запись. Ответ: " + res.output.strip()[-300:])
+            raise BruceError("Bruce did not confirm the write. Response: " + res.output.strip()[-300:])
 
         after = self._stat(path)
         result: dict[str, Any] = {"path": path, "bytes": len(expected), "verified": False}
         if not content.endswith("\n"):
-            result["note"] = "Bruce добавляет перевод строки в конец каждой строки, в том числе последней."
+            result["note"] = "Bruce appends a newline to every line, including the last."
         if after is None or after["size"] != len(expected):
             result["warning"] = (
-                f"Размер после записи {after and after['size']} не совпал с ожидаемым {len(expected)}."
+                f"Size after write {after and after['size']} does not match the expected {len(expected)}."
             )
             return result
         if len(expected) <= MAX_CAT:
@@ -182,55 +182,55 @@ class BruceTools:
                 back = back[:-1]
             result["verified"] = back == expected
             if not result["verified"]:
-                result["warning"] = "Содержимое после чтения не совпало с отправленным."
+                result["warning"] = "Read-back content does not match what was sent."
         else:
             result["verified"] = True
-            result["note"] = (result.get("note", "") + " Проверен только размер (файл больше 4 КБ).").strip()
+            result["note"] = (result.get("note", "") + " Only the size was verified (file larger than 4 KB).").strip()
         return result
 
     def make_dir(self, path: str, allow_outside_roots: bool = False) -> dict:
         path = normalize_path(path)
-        self.policy.check_write(path, allow_outside_roots, what="Создание папки")
+        self.policy.check_write(path, allow_outside_roots, what="Create folder")
         out = self._cmd(f"mkdir {quote_arg(path)}")
         if "Directory created" in out:
             return {"path": path, "created": True}
         if "already exists" in out:
-            return {"path": path, "created": False, "note": "уже существует"}
-        raise BruceError("Не удалось создать папку: " + out.strip())
+            return {"path": path, "created": False, "note": "already exists"}
+        raise BruceError("Could not create folder: " + out.strip())
 
     def delete(self, path: str, confirm: str = "") -> dict:
         path = normalize_path(path)
         if path == "/":
-            raise PolicyError("Корень удалять нельзя.")
-        self.policy.check_destructive("Удаление", confirm, f"DELETE {path}")
+            raise PolicyError("The root cannot be deleted.")
+        self.policy.check_destructive("Delete", confirm, f"DELETE {path}")
         st = self._stat(path)
         if st is None:
-            raise BruceError(f"{path} не найден")
+            raise BruceError(f"{path} not found")
         cmd = "rmdir" if st["dir"] else "rm"
         out = self._cmd(f"{cmd} {quote_arg(path)}")
         ok = "removed" in out
         if not ok:
-            raise BruceError(f"Bruce не удалил {path}: {out.strip()} (папка должна быть пустой)")
+            raise BruceError(f"Bruce did not delete {path}: {out.strip()} (a folder must be empty)")
         return {"path": path, "deleted": True}
 
     def _js_preflight(self, code: str | None) -> list[str]:
         warnings: list[str] = []
         if code is None:
             if not self.policy.allow_tx:
-                warnings.append("Скрипт больше 4 КБ: не проверен на передачу (transmit/badusb).")
+                warnings.append("Script is larger than 4 KB: not checked for transmit calls (transmit/badusb).")
             return warnings
         if _BARE_PRINTLN.search(code):
             warnings.append(
-                "В Bruce 1.17 нет глобальной println (ReferenceError). Для вывода в serial "
-                "используй serial.println(...)."
+                "Bruce 1.17 has no global println (ReferenceError). To print to serial "
+                "use serial.println(...)."
             )
         es = es5_warnings(code)
         if es:
-            warnings.append("Похоже на не-ES5: " + ", ".join(es) + ". Bruce может не запустить скрипт.")
+            warnings.append("Looks like non-ES5 code: " + ", ".join(es) + ". Bruce may fail to run the script.")
         if js_uses_tx(code) and not self.policy.allow_tx:
             raise PolicyError(
-                "Скрипт передаёт в эфир/по USB (transmit/badusb). Это разрешено только при "
-                "BRUCE_MCP_ALLOW_TX=1 и только на своём железе."
+                "The script transmits over the air or USB (transmit/badusb). This is allowed only with "
+                "BRUCE_MCP_ALLOW_TX=1 and only on your own hardware."
             )
         return warnings
 
@@ -243,17 +243,17 @@ class BruceTools:
             result["marker_found"] = found
             if not found:
                 result["note"] = (
-                    f"Маркер {wait_for!r} не пришёл за {timeout} с. Скрипт, возможно, ещё работает: "
-                    "read_output чтобы дочитать, stop_js чтобы остановить."
+                    f"Marker {wait_for!r} did not arrive within {timeout} s. The script may still be running: "
+                    "use read_output to read the rest, stop_js to stop it."
                 )
         return result
 
     def run_js_file(self, path: str, wait_for: str = "__DONE__", timeout: float = 30.0) -> dict:
-        self.policy.require_not_readonly("Запуск JS")
+        self.policy.require_not_readonly("Run JS")
         path = normalize_path(path)
         st = self._stat(path)
         if st is None or st["dir"]:
-            raise BruceError(f"Скрипт {path} не найден на SD")
+            raise BruceError(f"Script {path} not found on the SD card")
         code = None
         if st["size"] <= MAX_CAT:
             code = self.read_file(path)["content"]
@@ -266,9 +266,9 @@ class BruceTools:
         return out
 
     def run_js_buffer(self, code: str, wait_for: str = "__DONE__", timeout: float = 30.0) -> dict:
-        self.policy.require_not_readonly("Запуск JS")
+        self.policy.require_not_readonly("Run JS")
         if not code.strip():
-            raise BruceError("Пустой код")
+            raise BruceError("Empty code")
         warnings = self._js_preflight(code)
         lines = code.replace("\r\n", "\n").split("\n")
         if lines and lines[-1] == "":
@@ -293,12 +293,12 @@ class BruceTools:
         return out
 
     def nav(self, button: str, times: int = 1, hold_ms: int = 1) -> dict:
-        self.policy.require_not_readonly("Нажатие кнопок")
+        self.policy.require_not_readonly("Button presses")
         b = button.strip().lower()
         if b == "select":
             b = "sel"
         if b not in NAV_BUTTONS:
-            raise BruceError(f"Кнопка {button!r} неизвестна. Можно: {', '.join(NAV_BUTTONS)}")
+            raise BruceError(f"Unknown button {button!r}. Allowed: {', '.join(NAV_BUTTONS)}")
         times = max(1, min(int(times), 50))
         hold_ms = max(1, min(int(hold_ms), 5000))
         out = ""
@@ -322,34 +322,34 @@ class BruceTools:
         return data
 
     def select_menu(self, index: int) -> dict:
-        self.policy.require_not_readonly("Выбор пункта меню")
+        self.policy.require_not_readonly("Menu selection")
         out = self._cmd(f"options {int(index)}")
         if "Selected option" not in out:
-            raise BruceError("Пункт не выбран: " + out.strip()[-300:])
+            raise BruceError("Item not selected: " + out.strip()[-300:])
         return {"selected": int(index), "output": out.strip()}
 
     def raw_command(self, command: str, timeout: float = 5.0, confirm: str = "") -> dict:
         command = command.strip()
         if not command:
-            raise BruceError("Пустая команда")
+            raise BruceError("Empty command")
         v = classify_command(command)
         if v.kind == FORBIDDEN:
-            raise PolicyError(f"`{command}` запрещена: {v.reason}.")
+            raise PolicyError(f"`{command}` is forbidden: {v.reason}.")
         if v.kind == USE_TOOL:
-            raise PolicyError(f"`{command}` через raw_command нельзя: {v.reason}.")
+            raise PolicyError(f"`{command}` cannot go through raw_command: {v.reason}.")
         if v.kind == TX and not self.policy.allow_tx:
             raise PolicyError(
-                f"`{command}`: {v.reason}. Передача разрешена только при BRUCE_MCP_ALLOW_TX=1 "
-                "и только на своём железе."
+                f"`{command}`: {v.reason}. Transmit is allowed only with BRUCE_MCP_ALLOW_TX=1 "
+                "and only on your own hardware."
             )
         if v.kind == DESTRUCTIVE:
             self.policy.check_destructive(f"`{command}` ({v.reason})", confirm, f"RUN {command}")
         elif self.policy.readonly and not _readonly_ok(command):
-            raise PolicyError("Сервер в режиме только чтение: разрешены только команды чтения.")
+            raise PolicyError("The server is read-only: only read commands are allowed.")
         res = self.link.command(command, timeout=float(timeout))
         out: dict[str, Any] = {"command": command, "output": res.output.strip("\n")}
         if not res.prompt_seen:
-            out["note"] = "Приглашение `# ` не пришло до таймаута: вывод может быть неполным."
+            out["note"] = "The `# ` prompt did not arrive before the timeout: output may be incomplete."
         return out
 
 
@@ -369,15 +369,15 @@ def _readonly_ok(cmd: str) -> bool:
 
 # ---------------------------------------------------------------- MCP glue
 INSTRUCTIONS = """\
-Управление LilyGo T-Embed CC1101 Plus с прошивкой Bruce 1.17 по USB-serial.
-Правила: скрипты только ES5 (var, function; без let/const/=>/Promise).
-Bruce 1.17 работает на MicroQuickJS: глобальной println нет, console.log в USB-serial
-не попадает. Печатай в serial через serial.println("...") (или require("serial")).
-В конце скрипта печатай serial.println("__DONE__"), чтобы run_js_* знал, что он закончил.
-read_file читает только текст до 4 КБ. Удаление, запись вне разрешённых папок и
-передача (IR/Sub-GHz/BadUSB) выключены, пока владелец не включит их в конфиге.
-Опасные операции требуют confirm и явного согласия владельца в чате; не подбирай
-confirm сам без его согласия. Глушилки запрещены всегда.
+Control a LilyGo T-Embed CC1101 Plus running Bruce 1.17 over USB serial.
+Rules: scripts must be ES5 (var, function; no let/const/=>/Promise).
+Bruce 1.17 runs MicroQuickJS: there is no global println and console.log does not
+reach USB serial. Print to serial with serial.println("...") (or require("serial")).
+End the script with serial.println("__DONE__") so run_js_* knows it has finished.
+read_file reads text only, up to 4 KB. Deletion, writes outside the allowed folders and
+transmit (IR/Sub-GHz/BadUSB) are disabled until the owner enables them in the config.
+Dangerous operations require confirm and the owner's explicit consent in chat; never
+supply confirm on your own. Jammers are always forbidden.
 """
 
 
@@ -400,100 +400,100 @@ def build_server(tools: BruceTools) -> Any:
 
     @mcp.tool(annotations=ro)
     def bruce_status() -> dict:
-        """Порт, режим защиты и вывод `info` устройства. Начинай с этого."""
+        """Port, safety mode and the device `info` output. Start here."""
         return t(tools.status)()
 
     @mcp.tool(annotations=ro)
     def list_ports() -> dict:
-        """Serial-порты, похожие на Bruce (VID Espressif 0x303A или /dev/cu.usbmodem*)."""
+        """Serial ports that look like Bruce (Espressif VID 0x303A or /dev/cu.usbmodem*)."""
         return t(tools.list_ports)()
 
     @mcp.tool(annotations=ro)
     def list_dir(path: str = "/") -> dict:
-        """Содержимое папки на SD: [{name, dir, size}]."""
+        """SD folder contents: [{name, dir, size}]."""
         return t(tools.list_dir)(path)
 
     @mcp.tool(annotations=ro)
     def stat(path: str) -> dict:
-        """Размер, тип и время изменения файла или папки на SD."""
+        """Size, type and modification time of an SD file or folder."""
         return t(tools.stat)(path)
 
     @mcp.tool(annotations=ro)
     def read_file(path: str) -> dict:
-        """Прочитать текстовый файл с SD (Bruce 1.17 по serial отдаёт не больше 4096 байт)."""
+        """Read a text file from the SD card (Bruce 1.17 serial returns at most 4096 bytes)."""
         return t(tools.read_file)(path)
 
     @mcp.tool(annotations=rw)
     def write_file(path: str, content: str, overwrite: bool = False, allow_outside_roots: bool = False) -> dict:
-        """Записать текстовый файл на SD (только текст, без строки `EOF`).
+        """Write a text file to the SD card (text only, no `EOF` line).
 
-        По умолчанию только в разрешённые папки (BRUCE_WRITE_ROOTS) и без перезаписи.
-        Существующий файл перезаписывается только с overwrite=true.
+        By default only into allowed folders (BRUCE_WRITE_ROOTS) and without overwriting.
+        An existing file is overwritten only with overwrite=true.
         """
         return t(tools.write_file)(path, content, overwrite, allow_outside_roots)
 
     @mcp.tool(annotations=rw)
     def make_dir(path: str, allow_outside_roots: bool = False) -> dict:
-        """Создать папку на SD (в разрешённых папках)."""
+        """Create a folder on the SD card (in allowed folders)."""
         return t(tools.make_dir)(path, allow_outside_roots)
 
     @mcp.tool(annotations=danger)
     def delete(path: str, confirm: str = "") -> dict:
-        """Удалить файл или пустую папку. Нужны BRUCE_MCP_ALLOW_DESTRUCTIVE=1 и confirm="DELETE <path>".
+        """Delete a file or an empty folder. Requires BRUCE_MCP_ALLOW_DESTRUCTIVE=1 and confirm="DELETE <path>".
 
-        Спроси владельца перед вызовом.
+        Ask the owner before calling.
         """
         return t(tools.delete)(path, confirm)
 
     @mcp.tool(annotations=rw)
     def run_js_file(path: str, wait_for: str = "__DONE__", timeout: float = 30.0) -> dict:
-        """Запустить JS-скрипт с SD и собрать его serial.println() до маркера wait_for или таймаута.
+        """Run a JS script from the SD card and collect its serial.println() output until the wait_for marker or timeout.
 
-        wait_for="" значит ждать 2 с тишины.
+        wait_for="" waits for 2 s of silence.
         """
         return t(tools.run_js_file)(path, wait_for, timeout)
 
     @mcp.tool(annotations=rw)
     def run_js_buffer(code: str, wait_for: str = "__DONE__", timeout: float = 30.0) -> dict:
-        """Запустить ES5-код без записи на SD (js run_from_buffer) и собрать вывод.
+        """Run ES5 code without writing to the SD card (js run_from_buffer) and collect the output.
 
-        Печать в serial: serial.println(...). Добавь в конец serial.println("__DONE__").
+        Print to serial with serial.println(...). Add serial.println("__DONE__") at the end.
         """
         return t(tools.run_js_buffer)(code, wait_for, timeout)
 
     @mcp.tool(annotations=rw)
     def stop_js() -> dict:
-        """Остановить работающий JS-скрипт (js exit)."""
+        """Stop the running JS script (js exit)."""
         return t(tools.stop_js)()
 
     @mcp.tool(annotations=ro)
     def read_output(seconds: float = 3.0, until: str = "") -> dict:
-        """Дочитать фоновый вывод из serial (например, долгого скрипта)."""
+        """Read pending serial output (for example from a long-running script)."""
         return t(tools.read_output)(seconds, until)
 
     @mcp.tool(annotations=rw)
     def nav(button: str, times: int = 1, hold_ms: int = 1) -> dict:
-        """Нажать кнопку: next, prev, up, down, sel, esc, nextpage, prevpage. Возвращает меню после нажатия."""
+        """Press a button: next, prev, up, down, sel, esc, nextpage, prevpage. Returns the menu after the press."""
         return t(tools.nav)(button, times, hold_ms)
 
     @mcp.tool(annotations=ro)
     def get_menu() -> dict:
-        """Текущее меню на экране: заголовок, пункты и выделенный пункт (optionsJSON)."""
+        """Current on-screen menu: title, items and the selected item (optionsJSON)."""
         return t(tools.get_menu)()
 
     @mcp.tool(annotations=rw)
     def select_menu(index: int) -> dict:
-        """Выбрать пункт текущего меню по номеру n из get_menu."""
+        """Select an item of the current menu by its number n from get_menu."""
         return t(tools.select_menu)(index)
 
     @mcp.tool(annotations=danger)
     def raw_command(command: str, timeout: float = 5.0, confirm: str = "") -> dict:
-        """Любая команда serial CLI Bruce (help, info, loader list, ir rx ...).
+        """Any Bruce serial CLI command (help, info, loader list, ir rx ...).
 
-        Передача (tx, badusb, запись меток) требует BRUCE_MCP_ALLOW_TX=1.
-        Удаление, factory_reset, format, изменение settings требуют
-        BRUCE_MCP_ALLOW_DESTRUCTIVE=1 и confirm="RUN <command>". Глушилки запрещены.
-        Почти любая команда, кроме nav/options, возвращает устройство в главное меню.
+        Transmit (tx, badusb, tag writes) requires BRUCE_MCP_ALLOW_TX=1.
+        Deletion, factory_reset, format and settings changes require
+        BRUCE_MCP_ALLOW_DESTRUCTIVE=1 and confirm="RUN <command>". Jammers are forbidden.
+        Almost any command except nav/options returns the device to the main menu.
         """
         return t(tools.raw_command)(command, timeout, confirm)
 

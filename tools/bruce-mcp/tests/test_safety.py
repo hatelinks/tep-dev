@@ -81,7 +81,7 @@ def test_classify(cmd, kind):
 def test_es5():
     assert es5_warnings("var a = 1; function f(){ return a; }") == []
     w = es5_warnings("let a = () => 1; const b = `x`;")
-    assert "let" in w and "const" in w and "arrow-функции (=>)" in w
+    assert "let" in w and "const" in w and "arrow functions (=>)" in w
     assert es5_warnings("// let x = 1\nvar y;") == []
     assert js_uses_tx('var ir = require("ir"); ir.transmitFile("/a.ir");')
     assert not js_uses_tx('println("hi")')
