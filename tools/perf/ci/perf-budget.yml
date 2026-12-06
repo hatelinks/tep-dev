@@ -1,0 +1,25 @@
+# Workflow template for the firmware repository: copy to .github/workflows/ once the build workflow exists.
+# Warns on a regression above 10% (not a failure) and publishes a size report in the run summary.
+name: perf-budget
+on:
+  workflow_run:
+    workflows: ["build"]      # name of the build workflow; adjust when wiring up
+    types: [completed]
+  workflow_dispatch:
+jobs:
+  budget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware          # build artifact with .bin/.elf/.map
+          path: out
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+      - name: Size report and budget
+        run: |
+          BIN=$(ls out/*.bin | head -1)
+          python3 tools/perf/size_report.py "$BIN" --baseline tools/perf/baseline.json -o /tmp/size.json | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 tools/perf/perf_budget.py /tmp/size.json tools/perf/baseline.json
