@@ -1,7 +1,7 @@
 """Guard rails: paths, command classification, ES5 hints.
 
 Policy (see README):
-* Writes go only into BRUCE_WRITE_ROOTS (default /scripts, /BruceJS, /infrared, /claude).
+* Writes go only into BRUCE_WRITE_ROOTS (default /scripts, /BruceJS, /infrared, /mcp).
   Writing elsewhere needs allow_outside_roots=True AND BRUCE_MCP_ALLOW_DESTRUCTIVE=1.
 * Delete / rmdir / factory_reset / format need BRUCE_MCP_ALLOW_DESTRUCTIVE=1
   AND a confirm string that repeats the operation.
@@ -29,7 +29,7 @@ def _env_flag(name: str) -> bool:
 
 @dataclass
 class Policy:
-    write_roots: list[str] = field(default_factory=lambda: ["/scripts", "/BruceJS", "/infrared", "/claude"])
+    write_roots: list[str] = field(default_factory=lambda: ["/scripts", "/BruceJS", "/infrared", "/mcp"])
     readonly: bool = False
     allow_destructive: bool = False
     allow_tx: bool = False
@@ -57,7 +57,7 @@ class Policy:
     # ---------------------------------------------------------------- checks
     def require_not_readonly(self, what: str) -> None:
         if self.readonly:
-            raise PolicyError(f"{what}: сервер запущен в режиме только чтение (BRUCE_MCP_READONLY=1).")
+            raise PolicyError(f"{what}: the server is running in read-only mode (BRUCE_MCP_READONLY=1).")
 
     def in_roots(self, path: str) -> bool:
         for root in self.write_roots:
@@ -65,31 +65,31 @@ class Policy:
                 return True
         return False
 
-    def check_write(self, path: str, allow_outside_roots: bool, what: str = "Запись") -> None:
+    def check_write(self, path: str, allow_outside_roots: bool, what: str = "Write") -> None:
         self.require_not_readonly(what)
         if self.in_roots(path):
             return
         if not allow_outside_roots:
             raise PolicyError(
-                f"{what} в {path} запрещена: путь вне разрешённых папок {self.write_roots}. "
-                "Положи файл в разрешённую папку или передай allow_outside_roots=true "
-                "(нужен также BRUCE_MCP_ALLOW_DESTRUCTIVE=1)."
+                f"{what} to {path} is not allowed: path is outside the allowed folders {self.write_roots}. "
+                "Put the file in an allowed folder or pass allow_outside_roots=true "
+                "(BRUCE_MCP_ALLOW_DESTRUCTIVE=1 is also required)."
             )
         if not self.allow_destructive:
             raise PolicyError(
-                f"{what} вне разрешённых папок требует запуска сервера с BRUCE_MCP_ALLOW_DESTRUCTIVE=1."
+                f"{what} outside the allowed folders requires starting the server with BRUCE_MCP_ALLOW_DESTRUCTIVE=1."
             )
 
     def check_destructive(self, what: str, confirm: str, expected: str) -> None:
         self.require_not_readonly(what)
         if not self.allow_destructive:
             raise PolicyError(
-                f"{what}: опасная операция выключена. Запусти сервер с BRUCE_MCP_ALLOW_DESTRUCTIVE=1."
+                f"{what}: dangerous operation is disabled. Start the server with BRUCE_MCP_ALLOW_DESTRUCTIVE=1."
             )
         if confirm.strip() != expected:
             raise PolicyError(
-                f"{what}: нужно подтверждение. Передай confirm=\"{expected}\" "
-                "(только после явного согласия владельца)."
+                f"{what}: confirmation required. Pass confirm=\"{expected}\" "
+                "(only after the owner's explicit consent)."
             )
 
 
@@ -100,12 +100,12 @@ _BAD_PATH_CHARS = re.compile(r"[\x00-\x1f\"]")
 def normalize_path(path: str) -> str:
     """Absolute, normalised SD path. Rejects `..`, quotes and control chars."""
     if path is None or not str(path).strip():
-        raise PolicyError("Пустой путь")
+        raise PolicyError("Empty path")
     p = str(path).strip().replace("\\", "/")
     if _BAD_PATH_CHARS.search(p):
-        raise PolicyError(f"Недопустимые символы в пути: {path!r}")
+        raise PolicyError(f"Invalid characters in path: {path!r}")
     if any(part == ".." for part in p.split("/")):
-        raise PolicyError(f"`..` в пути запрещено: {path!r}")
+        raise PolicyError(f"`..` in a path is not allowed: {path!r}")
     if not p.startswith("/"):
         p = "/" + p
     p = posixpath.normpath(p)
@@ -132,24 +132,24 @@ class Verdict:
 # lower-cased, whitespace-collapsed command line.
 _RULES: list[tuple[str, str, str]] = [
     # red zone: never
-    (r"\bjam", FORBIDDEN, "глушилки запрещены в Швейцарии (красная зона)"),
+    (r"\bjam", FORBIDDEN, "jammers are illegal in Switzerland"),
     # protocol commands that would desync the bridge
-    (r"^storage (write|ymodem)\b", USE_TOOL, "используй инструмент write_file (протокол с EOF)"),
-    (r"^(js|run|interpret|interpreter) run_from_buffer\b", USE_TOOL, "используй run_js_buffer"),
+    (r"^storage (write|ymodem)\b", USE_TOOL, "use the write_file tool (EOF protocol)"),
+    (r"^(js|run|interpret|interpreter) run_from_buffer\b", USE_TOOL, "use run_js_buffer"),
     (r"^(js|run|interpret|interpreter) exit$", SAFE, ""),
     (r"^(js|run|interpret|interpreter)\b", USE_TOOL,
-     "запуск JS только через run_js_file (там проверка на передачу)"),
+     "run JS only through run_js_file (it checks for transmit calls)"),
     # destructive
-    (r"^factory_reset\b", DESTRUCTIVE, "сброс к заводским настройкам"),
-    (r"\bformat\b", DESTRUCTIVE, "форматирование"),
-    (r"^(rm|del|rmdir)\b", DESTRUCTIVE, "удаление"),
-    (r"^storage (remove|rmdir)\b", DESTRUCTIVE, "удаление"),
-    (r"^settings \S+ \S", DESTRUCTIVE, "изменение настроек"),
-    (r"^(rfid|nfc) (erase|write|clone)\b", TX, "запись/клон метки"),
-    (r"^(rfid|nfc) (emulate|emul)", TX, "эмуляция метки"),
+    (r"^factory_reset\b", DESTRUCTIVE, "factory reset"),
+    (r"\bformat\b", DESTRUCTIVE, "format"),
+    (r"^(rm|del|rmdir)\b", DESTRUCTIVE, "delete"),
+    (r"^storage (remove|rmdir)\b", DESTRUCTIVE, "delete"),
+    (r"^settings \S+ \S", DESTRUCTIVE, "settings change"),
+    (r"^(rfid|nfc) (erase|write|clone)\b", TX, "tag write/clone"),
+    (r"^(rfid|nfc) (emulate|emul)", TX, "tag emulation"),
     # transmit (yellow zone)
-    (r"^(subghz|rf) (tx|txp|tx_from_file|tx_raw)\b", TX, "передача Sub-GHz"),
-    (r"^ir (tx|tx_raw|tx_from_file)\b", TX, "передача ИК"),
+    (r"^(subghz|rf) (tx|txp|tx_from_file|tx_raw)\b", TX, "Sub-GHz transmit"),
+    (r"^ir (tx|tx_raw|tx_from_file)\b", TX, "IR transmit"),
     (r"^(bu|badusb)\b", TX, "BadUSB"),
     (r"\bdeauth", TX, "Wi-Fi deauth"),
     (r"^(webui)\b", SAFE, ""),
@@ -167,10 +167,10 @@ def classify_command(cmd: str) -> Verdict:
 
 # ------------------------------------------------------------ JS heuristics
 _ES6_HINTS = [
-    (re.compile(r"=>"), "arrow-функции (=>)"),
+    (re.compile(r"=>"), "arrow functions (=>)"),
     (re.compile(r"\blet\s"), "let"),
     (re.compile(r"\bconst\s"), "const"),
-    (re.compile(r"`"), "шаблонные строки (`)"),
+    (re.compile(r"`"), "template strings (`)"),
     (re.compile(r"\b(async|await)\b"), "async/await"),
     (re.compile(r"\bPromise\b"), "Promise"),
     (re.compile(r"\bsetTimeout\b"), "setTimeout"),

@@ -1,92 +1,95 @@
 ---
-title: bruce-mcp — MCP-сервер для Bruce 1.17 по USB-serial
+title: bruce-mcp, an MCP server for Bruce 1.17 over USB serial
 device: LilyGo T-Embed CC1101 Plus
 firmware: Bruce 1.17
-status: протестирован на эмуляции serial-порта; на живом устройстве НЕ проверен
-tags: [bruce, t-embed, mcp, serial, claude]
+status: tested against a serial emulator; NOT yet verified on a live device
+tags: [bruce, t-embed, mcp, serial]
 ---
 
 # bruce-mcp
 
-Локальный MCP-сервер для Mac: Claude управляет T-Embed с Bruce 1.17 по USB-кабелю.
-Читает и пишет файлы на SD, запускает JS-скрипты, нажимает кнопки и видит меню.
-Wi-Fi, WebUI и Mass Storage не нужны.
+A local MCP server for macOS that drives a T-Embed running Bruce 1.17 over a USB cable.
+It reads and writes files on the SD card, runs JS scripts, presses buttons and reads the menu.
+Wi-Fi, WebUI and Mass Storage are not needed.
 
-> **Статус.** Протокол сверен с исходниками Bruce тега `1.17` (`serialcmds.cpp`,
-> `storage_commands.cpp`, `interpreter_commands.cpp`, `util_commands.cpp`).
-> Тесты (55 шт.) гоняют настоящий pyserial против эмулятора Bruce на псевдотерминале
-> и полный MCP-обмен по stdio. **На живом устройстве не проверено.** Первый запуск
-> делай по разделу «Первая проверка».
+> **Status.** The protocol was checked against the Bruce `1.17` tag sources
+> (`serialcmds.cpp`, `storage_commands.cpp`, `interpreter_commands.cpp`, `util_commands.cpp`).
+> The tests run real pyserial against a Bruce emulator on a pseudo-terminal, plus a full
+> MCP exchange over stdio. **Not verified on a live device.** Follow
+> "First check on the device" for the first run.
 
-## Что умеет
+## Tools
 
-| Инструмент | Что делает | Защита |
+| Tool | What it does | Guard |
 |---|---|---|
-| `bruce_status` | порт, режим защиты, вывод `info` | чтение |
-| `list_ports` | порты, похожие на Bruce | чтение |
-| `list_dir(path)` | содержимое папки `[{name, dir, size}]` | чтение |
-| `stat(path)` | размер, тип, время изменения | чтение |
-| `read_file(path)` | текстовый файл **до 4096 байт** | чтение |
-| `write_file(path, content, overwrite, allow_outside_roots)` | текстовый файл на SD, с проверкой обратным чтением | только разрешённые папки, без перезаписи по умолчанию |
-| `make_dir(path)` | создать папку | только разрешённые папки |
-| `delete(path, confirm)` | удалить файл или пустую папку | выключено по умолчанию + подтверждение |
-| `run_js_file(path, wait_for, timeout)` | запустить скрипт с SD и собрать его `serial.println()` | блок передачи без флага |
-| `run_js_buffer(code, wait_for, timeout)` | запустить код без записи на SD | блок передачи без флага |
+| `bruce_status` | port, safety mode, `info` output | read |
+| `list_ports` | ports that look like Bruce | read |
+| `list_dir(path)` | folder contents `[{name, dir, size}]` | read |
+| `stat(path)` | size, type, modification time | read |
+| `read_file(path)` | text file **up to 4096 bytes** | read |
+| `write_file(path, content, overwrite, allow_outside_roots)` | text file on SD, verified by read-back | allowed folders only, no overwrite by default |
+| `make_dir(path)` | create a folder | allowed folders only |
+| `delete(path, confirm)` | delete a file or empty folder | off by default + confirmation |
+| `run_js_file(path, wait_for, timeout)` | run an SD script and collect its `serial.println()` | transmit blocked without a flag |
+| `run_js_buffer(code, wait_for, timeout)` | run code without writing to SD | transmit blocked without a flag |
 | `stop_js` | `js exit` | |
-| `read_output(seconds, until)` | дочитать фоновый вывод долгого скрипта | чтение |
-| `nav(button, times, hold_ms)` | кнопки `next prev up down sel esc nextpage prevpage` | |
-| `get_menu` | текущее меню: заголовок, пункты, выделенный | чтение |
-| `select_menu(index)` | выбрать пункт по номеру | |
-| `raw_command(command, timeout, confirm)` | любая команда serial CLI | классификатор, см. ниже |
+| `read_output(seconds, until)` | read background output of a long script | read |
+| `nav(button, times, hold_ms)` | buttons `next prev up down sel esc nextpage prevpage` | |
+| `get_menu` | current menu: title, items, selected item | read |
+| `select_menu(index)` | select an item by number | |
+| `raw_command(command, timeout, confirm)` | any serial CLI command | classifier, see below |
 
-## Установка (macOS)
+## Install (macOS)
 
-Нужен Python 3.10+. Системный `python3` на Mac часто 3.9, поэтому проще через `uv`
-(он сам скачает нужный Python):
+Python 3.10+ is required. The system `python3` on a Mac is often 3.9, so `uv` is the
+easiest way (it downloads the right Python):
 
 ```bash
 brew install uv
-cd ~/Claude/tep-dev/tools/bruce-mcp     # путь к клону репозитория
-uv sync                                 # создаст .venv и поставит mcp + pyserial
-uv run python -c "import bruce_mcp.server; print('ok')"   # проверка установки
+cd path/to/tep-dev/tools/bruce-mcp
+uv sync                                 # creates .venv, installs mcp + pyserial
+uv run python -c "import bruce_mcp.server; print('ok')"   # check the install
 ```
 
-Без uv: `python3.12 -m venv .venv && .venv/bin/pip install -e .`, команда сервера
-тогда `.venv/bin/bruce-mcp`.
+Without uv: `python3.12 -m venv .venv && .venv/bin/pip install -e .`; the server
+command is then `.venv/bin/bruce-mcp`.
 
-## Как найти порт устройства
+## Find the device port
 
-1. Подключи T-Embed кабелем **с данными** (не только зарядным) и включи.
-2. В Терминале:
+1. Connect the T-Embed with a **data** cable (not charge-only) and power it on.
+2. In Terminal:
    ```bash
    ls /dev/cu.usbmodem*
    ```
-   Должно появиться что-то вроде `/dev/cu.usbmodem1101`. Если пусто: другой кабель
-   или порт, устройство выключено, или включён режим Mass Storage.
-   **В режиме Mass Storage serial-порта нет.** Нажми RST и дай устройству
-   загрузиться в главное меню, не заходя в Mass Storage: порт появится
-   (проверено на MacBook Air, `/dev/cu.usbmodem1101`).
-3. Сравни списки до и после подключения, если портов несколько.
-4. Сервер сам найдёт порт, если он один (по USB VID Espressif `0x303A` или по
-   маске `/dev/cu.usbmodem*`). Если портов несколько, задай `BRUCE_PORT`.
+   You should see something like `/dev/cu.usbmodem1101`. If nothing shows: try another
+   cable or port, check that the device is on, and that Mass Storage mode is off.
+   **There is no serial port in Mass Storage mode.** Press RST and let the device boot
+   to the main menu without entering Mass Storage; the port then appears
+   (verified on a MacBook Air, `/dev/cu.usbmodem1101`).
+3. Compare the port lists before and after connecting if there are several.
+4. The server finds the port itself when there is only one (by Espressif USB VID
+   `0x303A` or the `/dev/cu.usbmodem*` mask). With several ports, set `BRUCE_PORT`.
 
-Используй `cu.*`, а не `tty.*`. Порт может держать только одна программа: закрой
-`screen`, `tio`, Arduino Serial Monitor, вкладку Web Serial перед запуском Claude.
+Use `cu.*`, not `tty.*`. Only one program can hold the port: close `screen`, `tio`,
+Arduino Serial Monitor and any Web Serial tab before starting the server.
 
-## Подключение к Claude
+## Connect an MCP client
 
-### Claude Desktop
+Any MCP client that supports stdio servers works. The server command is:
 
-Файл `~/Library/Application Support/Claude/claude_desktop_config.json`
-(Claude → Settings → Developer → Edit Config). Пути абсолютные; путь к `uv` узнай
-командой `which uv` (на Apple Silicon обычно `/opt/homebrew/bin/uv`):
+```bash
+uv --directory /absolute/path/to/tep-dev/tools/bruce-mcp run bruce-mcp
+```
+
+Typical JSON configuration (use absolute paths; find `uv` with `which uv`, on Apple
+Silicon usually `/opt/homebrew/bin/uv`):
 
 ```json
 {
   "mcpServers": {
     "bruce": {
       "command": "/opt/homebrew/bin/uv",
-      "args": ["--directory", "/Users/ИМЯ/Claude/tep-dev/tools/bruce-mcp", "run", "bruce-mcp"],
+      "args": ["--directory", "/absolute/path/to/tep-dev/tools/bruce-mcp", "run", "bruce-mcp"],
       "env": {
         "BRUCE_PORT": "/dev/cu.usbmodem1101"
       }
@@ -95,127 +98,118 @@ uv run python -c "import bruce_mcp.server; print('ok')"   # проверка у�
 }
 ```
 
-`BRUCE_PORT` можно убрать, если порт один. Перезапусти Claude Desktop полностью
-(⌘Q). Инструменты появятся в меню инструментов чата.
+`BRUCE_PORT` can be dropped when there is a single port. Restart the client fully
+after editing its configuration.
 
-### Claude Code
+## Safety
 
-```bash
-claude mcp add bruce --scope user \
-  -e BRUCE_PORT=/dev/cu.usbmodem1101 \
-  -- uv --directory /Users/ИМЯ/Claude/tep-dev/tools/bruce-mcp run bruce-mcp
-claude mcp list
-```
+By default the server is safe: it can read, write text into its own folders, run
+scripts that do not transmit, and browse the menu. Everything else is enabled with
+environment variables in the `env` block of the configuration.
 
-## Защита
-
-По умолчанию сервер безопасен: можно читать, писать текст в свои папки,
-запускать скрипты без передачи и листать меню. Всё остальное включается
-переменными окружения в блоке `env` конфига.
-
-| Переменная | По умолчанию | Что разрешает |
+| Variable | Default | What it allows |
 |---|---|---|
-| `BRUCE_WRITE_ROOTS` | `/scripts,/BruceJS,/infrared,/claude` | папки, куда можно писать и где создавать папки |
-| `BRUCE_MCP_READONLY=1` | выкл. | полный запрет записи, запуска JS, кнопок; `raw_command` только команды чтения |
-| `BRUCE_MCP_ALLOW_DESTRUCTIVE=1` | выкл. | `delete`, запись вне разрешённых папок, `rm/rmdir`, `factory_reset`, `format`, изменение `settings` |
-| `BRUCE_MCP_ALLOW_TX=1` | выкл. | передача: `ir tx*`, `subghz/rf tx*`, `badusb`, запись/клон/эмуляция меток; JS-скрипты с `transmit`/`badusb` |
-| `BRUCE_PORT` | автопоиск | путь к порту |
-| `BRUCE_BAUD` | `115200` | скорость |
-| `BRUCE_DTR=0` | DTR поднят | опустить DTR (только если с поднятым DTR что-то не работает) |
+| `BRUCE_WRITE_ROOTS` | `/scripts,/BruceJS,/infrared,/mcp` | folders where writing and folder creation are allowed |
+| `BRUCE_MCP_READONLY=1` | off | forbids writes, JS runs and button presses; `raw_command` accepts read commands only |
+| `BRUCE_MCP_ALLOW_DESTRUCTIVE=1` | off | `delete`, writes outside allowed folders, `rm/rmdir`, `factory_reset`, `format`, `settings` changes |
+| `BRUCE_MCP_ALLOW_TX=1` | off | transmit: `ir tx*`, `subghz/rf tx*`, `badusb`, tag write/clone/emulate; JS scripts with `transmit`/`badusb` |
+| `BRUCE_PORT` | auto-detect | port path |
+| `BRUCE_BAUD` | `115200` | baud rate |
+| `BRUCE_DTR=0` | DTR asserted | deassert DTR (only if something breaks with DTR asserted) |
 
-Правила:
+Rules:
 
-- **Запись вне разрешённых папок** нужна двойная: `BRUCE_MCP_ALLOW_DESTRUCTIVE=1`
-  в конфиге и `allow_outside_roots=true` в вызове. Так, например, защищён `bruce.conf`.
-- **Перезапись** существующего файла только с `overwrite=true`.
-- **Удаление и опасные команды** требуют `BRUCE_MCP_ALLOW_DESTRUCTIVE=1` и строку
-  подтверждения в вызове: `confirm="DELETE /путь"` для `delete`,
-  `confirm="RUN <команда>"` для `raw_command`. Claude получает инструкцию
-  спрашивать тебя перед такими вызовами.
-- **Глушилки** (`jam*`) заблокированы всегда, без флагов (красная зона в Швейцарии).
-- `storage write`, `storage ymodem` и `js run_from_buffer` через `raw_command`
-  нельзя: они ломают протокол, для них есть `write_file` и `run_js_buffer`.
-- Запуск скриптов (`js <файл>`, `run`, `interpreter`) через `raw_command` тоже
-  закрыт: только `run_js_file`, где есть проверка на передачу. `js exit` можно.
-- Проверка JS на передачу эвристическая (ищет `transmit`, `badusb`, `.emulate`) и
-  работает только для скриптов до 4 КБ: больший файл сервер прочитать не может и
-  предупредит об этом. Это защита от случайности, а не песочница.
+- **Writing outside the allowed folders** needs both `BRUCE_MCP_ALLOW_DESTRUCTIVE=1`
+  in the configuration and `allow_outside_roots=true` in the call. This protects
+  `bruce.conf`, for example.
+- **Overwriting** an existing file needs `overwrite=true`.
+- **Deletion and dangerous commands** need `BRUCE_MCP_ALLOW_DESTRUCTIVE=1` and a
+  confirmation string in the call: `confirm="DELETE /path"` for `delete`,
+  `confirm="RUN <command>"` for `raw_command`. The client is instructed to ask the
+  owner before such calls.
+- **Jammers** (`jam*`) are always blocked, with no flag (illegal in Switzerland).
+- `storage write`, `storage ymodem` and `js run_from_buffer` are not allowed through
+  `raw_command`: they break the protocol; use `write_file` and `run_js_buffer`.
+- Running scripts (`js <file>`, `run`, `interpreter`) through `raw_command` is also
+  blocked: use `run_js_file`, which checks for transmit calls. `js exit` is allowed.
+- The JS transmit check is heuristic (it looks for `transmit`, `badusb`, `.emulate`)
+  and only works for scripts up to 4 KB: a larger file cannot be read by the server,
+  which warns about it. This guards against accidents; it is not a sandbox.
 
-Юридические рамки: `docs/07-legal-lucerne.md`. Передача (ИК, Sub-GHz, BadUSB,
-эмуляция меток) только на своём железе или с письменного разрешения.
+Transmitting (IR, Sub-GHz, BadUSB, tag emulation) is for your own hardware or with
+written permission only.
 
-## Как писать скрипты для Claude
+## Writing scripts
 
-- Строго ES5: `var`, `function`; без `let/const`, `=>`, шаблонных строк,
-  `Promise`, `async/await`, `setTimeout`. Сервер предупреждает, если видит такое.
-- **Печать в serial: `serial.println(...)`.** Bruce 1.17 работает на движке
-  MicroQuickJS: глобальной `println` нет (будет `ReferenceError`), а `console.log`
-  уходит в UART, а не в USB-serial. Проверено на живом устройстве и по
-  `mqjs_stdlib.c` тега 1.17. Сервер предупреждает, если видит голую `println(`.
-- В конце скрипта: `serial.println("__DONE__");`. Тогда `run_js_*` вернёт вывод сразу,
-  а не по таймауту. Свой маркер задаётся параметром `wait_for`; `wait_for=""`
-  значит «вернуть после 2 с тишины».
-- Скрипт работает в отдельной задаче Bruce. Если он долгий, `run_js_*` вернёт
-  то, что успело прийти, а остальное дочитает `read_output`. Остановить: `stop_js`.
-- `run_js_buffer` запускает код с папкой `/scripts` как текущей (так в Bruce 1.17).
+- Strict ES5: `var`, `function`; no `let/const`, `=>`, template strings, `Promise`,
+  `async/await`, `setTimeout`. The server warns when it sees them.
+- **Print to serial with `serial.println(...)`.** Bruce 1.17 runs MicroQuickJS: there
+  is no global `println` (it raises `ReferenceError`), and `console.log` goes to the
+  UART, not USB serial. Verified on a live device and in `mqjs_stdlib.c` of tag 1.17.
+  The server warns when it sees a bare `println(`.
+- End the script with `serial.println("__DONE__");`. Then `run_js_*` returns the output
+  at once instead of waiting for the timeout. Set your own marker with `wait_for`;
+  `wait_for=""` means "return after 2 s of silence".
+- The script runs in a separate Bruce task. If it is long, `run_js_*` returns what has
+  arrived so far and `read_output` reads the rest. Stop it with `stop_js`.
+- `run_js_buffer` runs the code with `/scripts` as the current folder (as in Bruce 1.17).
 
-## Ограничения Bruce 1.17 по serial
+## Bruce 1.17 serial limits
 
-- `read_file` только до **4096 байт** (`SAFE_STACK_BUFFER_SIZE`). Сервер сначала
-  смотрит размер: на большой файл Bruce показал бы на экране диалог «File is too
-  big», который ждёт нажатия. Большие и бинарные файлы: Files → Mass Storage.
-- `write_file` только текст. Bruce дописывает `\n` в конец каждой строки, в том
-  числе последней. Строка ровно `EOF` обрывает передачу, сервер такое не пропустит.
-  Пустой файл записать нельзя.
-- Почти любая команда, кроме `nav` и `options`, после выполнения возвращает
-  устройство в главное меню (так устроен Bruce). Листай меню через `nav` и `select_menu`.
-- `nav` после нажатия ждёт 0,3 с и заново читает меню: Bruce печатает список
-  пунктов до перерисовки, и в нём ещё старое выделение (видно на устройстве).
-- Сразу после конца JS-скрипта Bruce пару секунд закрывает интерпретатор; команда
-  в этот момент может не получить ответа за 5 с. Просто повтори её.
-- Пути с пробелами передаются в кавычках (SimpleCLI). Проверено только на эмуляторе.
-- Пока включён Mass Storage, serial недоступен.
+- `read_file` reads at most **4096 bytes** (`SAFE_STACK_BUFFER_SIZE`). The server checks
+  the size first: for a larger file Bruce would show a "File is too big" dialog on the
+  screen and wait for a key press. For large and binary files use Files → Mass Storage.
+- `write_file` is text only. Bruce appends `\n` to every line, including the last. A
+  line that is exactly `EOF` ends the transfer, so the server rejects it. An empty
+  file cannot be written.
+- Almost any command except `nav` and `options` returns the device to the main menu
+  (this is how Bruce works). Browse menus with `nav` and `select_menu`.
+- After a key press `nav` waits 0.3 s and re-reads the menu: Bruce prints the item list
+  before redrawing, so it still shows the old selection.
+- Right after a JS script ends, Bruce spends a couple of seconds closing the
+  interpreter; a command sent at that moment may get no reply within 5 s. Just repeat it.
+- Paths with spaces are passed in quotes (SimpleCLI). Verified on the emulator only.
+- Serial is unavailable while Mass Storage is on.
 
-## Первая проверка на устройстве
+## First check on the device
 
-1. Закрой всё, что держит порт. Включи T-Embed, главное меню на экране.
-2. Спроси Claude: «вызови bruce_status». Ожидается вывод `info` с версией.
-   В версии 0.1.0 устройство перезагружалось при открытии порта (DTR опускался
-   раньше RTS). Теперь DTR держится поднятым, а первая команда при необходимости
-   повторяется после загрузки.
-3. «Покажи list_dir /». Затем «создай /claude/test.txt с текстом hello и прочитай».
-4. «Запусти через run_js_buffer: `serial.println("hi"); serial.println("__DONE__");`».
-5. «get_menu», потом «nav next 2 раза».
+1. Close anything that holds the port. Power on the T-Embed, main menu on screen.
+2. Call `bruce_status`. Expected: `info` output with the version.
+   In version 0.1.0 the device rebooted when the port was opened (DTR dropped before
+   RTS). Now DTR stays asserted and the first command is retried after boot if needed.
+3. Call `list_dir /`. Then create `/mcp/test.txt` with the text `hello` and read it back.
+4. Run via `run_js_buffer`: `serial.println("hi"); serial.println("__DONE__");`.
+5. Call `get_menu`, then `nav next` twice.
 
-Если что-то не так, пришли текст ошибки из инструмента: в ней есть кусок сырого ответа.
+If something is wrong, keep the error text from the tool: it contains a piece of the raw reply.
 
-## Неполадки
+## Troubleshooting
 
-| Симптом | Что делать |
+| Symptom | What to do |
 |---|---|
-| «Устройство не найдено» | кабель с данными, `ls /dev/cu.usbmodem*`; если был Mass Storage, нажать RST и не входить в него |
-| «Не удалось открыть … Resource busy» | закрыть `screen`/`tio`/Arduino IDE; в Терминале `lsof /dev/cu.usbmodem*` |
-| Устройство перезагружается при подключении | сервер сам ждёт конца загрузки и повторяет первую команду; если мешает, попробовать `BRUCE_DTR=0` |
-| «Нет ответа на … за N с» | на экране открыт диалог или идёт скрипт: `nav esc` или `stop_js`, повтори |
-| Обрезанная запись большого файла | уменьшить скорость отправки: в коде `BruceLink(chunk_delay=0.02)` |
-| Инструменты не видны в Claude Desktop | проверить JSON, абсолютные пути, `which uv`, лог `~/Library/Logs/Claude/mcp-server-bruce.log` |
+| "Device not found" | data cable, `ls /dev/cu.usbmodem*`; after Mass Storage press RST and do not enter it |
+| "Cannot open ... Resource busy" | close `screen`/`tio`/Arduino IDE; in Terminal run `lsof /dev/cu.usbmodem*` |
+| Device reboots on connect | the server waits for boot and retries the first command; if that gets in the way, try `BRUCE_DTR=0` |
+| "No response to ... within N s" | a dialog is open or a script is running: `nav esc` or `stop_js`, then retry |
+| Truncated write of a large file | slow down sending: `BruceLink(chunk_delay=0.02)` in code |
+| Tools not visible in the client | check the JSON, absolute paths, `which uv`, and the client's MCP log |
 
-## Разработка и тесты
+## Development and tests
 
 ```bash
 uv sync --extra test
 uv run pytest -q
 ```
 
-`tests/fake_bruce.py` эмулирует serial CLI Bruce 1.17 на псевдотерминале
-(эхо `COMMAND:`, CRLF, приглашение `# `, приём строк до `EOF`, асинхронный вывод
-JS). `tests/test_mcp_stdio.py` запускает сервер как подпроцесс и вызывает
-инструменты через MCP-клиент. Код совместим с MCP Python SDK 1.x (`FastMCP`)
-и 2.x (`MCPServer`); тесты проходят на обоих.
+`tests/fake_bruce.py` emulates the Bruce 1.17 serial CLI on a pseudo-terminal
+(`COMMAND:` echo, CRLF, `# ` prompt, line intake until `EOF`, asynchronous JS output).
+`tests/test_mcp_stdio.py` starts the server as a subprocess and calls the tools
+through an MCP client. The code is compatible with MCP Python SDK 1.x (`FastMCP`)
+and 2.x (`MCPServer`); the tests pass on both.
 
-## Устройство кода
+## Code layout
 
-- `bruce_mcp/link.py`: порт, отправка команд, ожидание `# `, протокол с `EOF`, сбор вывода JS.
-- `bruce_mcp/safety.py`: нормализация путей, политика, классификатор команд, ES5-подсказки.
-- `bruce_mcp/parsing.py`: разбор `ls`, `storage stat`, `options`, `optionsJSON`.
-- `bruce_mcp/server.py`: логика инструментов (`BruceTools`) и регистрация в MCP.
+- `bruce_mcp/link.py`: port, command sending, waiting for `# `, EOF protocol, JS output collection.
+- `bruce_mcp/safety.py`: path normalization, policy, command classifier, ES5 hints.
+- `bruce_mcp/parsing.py`: parsing of `ls`, `storage stat`, `options`, `optionsJSON`.
+- `bruce_mcp/server.py`: tool logic (`BruceTools`) and MCP registration.

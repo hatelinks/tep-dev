@@ -62,7 +62,7 @@ def find_ports() -> list[str]:
 def quote_arg(arg: str) -> str:
     """Quote an argument for SimpleCLI if it has spaces."""
     if any(c in arg for c in "\r\n\"\x00"):
-        raise BruceError(f"Недопустимые символы в аргументе: {arg!r}")
+        raise BruceError(f"Invalid characters in argument: {arg!r}")
     return f'"{arg}"' if " " in arg or "\t" in arg else arg
 
 
@@ -97,13 +97,13 @@ class BruceLink:
         ports = find_ports()
         if not ports:
             raise BruceError(
-                "Устройство не найдено. Подключи T-Embed по USB (кабель с данными), "
-                "закрой screen/Arduino Monitor и проверь `ls /dev/cu.usbmodem*`. "
-                "Можно задать порт явно: BRUCE_PORT=/dev/cu.usbmodemXXXX."
+                "Device not found. Connect the T-Embed over USB (data cable), "
+                "close screen/Arduino Monitor and check `ls /dev/cu.usbmodem*`. "
+                "You can set the port explicitly: BRUCE_PORT=/dev/cu.usbmodemXXXX."
             )
         if len(ports) > 1:
             raise BruceError(
-                "Найдено несколько портов: " + ", ".join(ports) + ". Задай нужный в BRUCE_PORT."
+                "Several ports found: " + ", ".join(ports) + ". Set the right one in BRUCE_PORT."
             )
         return ports[0]
 
@@ -129,8 +129,8 @@ class BruceLink:
                 s.open()
             except (serial.SerialException, OSError) as e:
                 raise BruceError(
-                    f"Не удалось открыть {port}: {e}. Порт занят другой программой "
-                    "(screen, Arduino IDE, tio) или устройство в режиме Mass Storage."
+                    f"Cannot open {port}: {e}. The port is held by another program "
+                    "(screen, Arduino IDE, tio) or the device is in Mass Storage mode."
                 ) from e
             self._ser = s
             self._opened_at = time.monotonic()
@@ -247,7 +247,7 @@ class BruceLink:
         back in `after_prompt`.
         """
         if "\n" in cmd or "\r" in cmd:
-            raise BruceError("Команда должна быть одной строкой")
+            raise BruceError("The command must be a single line")
         with self._lock:
             try:
                 self._drain()
@@ -255,7 +255,7 @@ class BruceLink:
                 buf, ok = self._read_until(lambda b: self._has_prompt(b, cmd, prompt_anywhere), timeout)
             except (serial.SerialException, OSError) as e:
                 self.close()
-                raise BruceError(f"Связь с устройством потеряна: {e}") from e
+                raise BruceError(f"Lost connection to the device: {e}") from e
             return self._finish(bytes(buf), cmd, ok, prompt_anywhere)
 
     def command_bytes(self, cmd: str, timeout: float = 5.0) -> tuple[bytes, bool]:
@@ -270,7 +270,7 @@ class BruceLink:
         """Commands that read lines until `EOF` (storage write, js run_from_buffer)."""
         for line in lines:
             if line.rstrip("\r") == "EOF":
-                raise BruceError("Строка, равная `EOF`, оборвала бы передачу. Измени её.")
+                raise BruceError("A line equal to `EOF` would end the transfer. Change it.")
         with self._lock:
             try:
                 self._drain()
@@ -278,15 +278,15 @@ class BruceLink:
                 buf, ready = self._read_until(lambda b: PAYLOAD_READY in b, timeout=4.0)
                 if not ready:
                     raise BruceError(
-                        "Устройство не перешло в режим приёма данных (нет строки "
-                        "'Reading input data...'). Ответ: " + _text(bytes(buf))[-300:]
+                        "The device did not enter data-receive mode (no "
+                        "'Reading input data...' line). Response: " + _text(bytes(buf))[-300:]
                     )
                 payload = "".join(line + "\n" for line in lines) + "EOF\n"
                 self._write(payload.encode("utf-8"))
                 buf, ok = self._read_until(lambda b: self._has_prompt(b, cmd, prompt_anywhere), timeout, buf)
             except (serial.SerialException, OSError) as e:
                 self.close()
-                raise BruceError(f"Связь с устройством потеряна: {e}") from e
+                raise BruceError(f"Lost connection to the device: {e}") from e
             return self._finish(bytes(buf), cmd, ok, prompt_anywhere)
 
     def collect(

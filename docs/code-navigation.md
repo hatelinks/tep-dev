@@ -12,7 +12,7 @@ Everything here is open source and needs no paid plan or server.
 Stack, in order of preference:
 
 1. clangd (language server, accurate, needs `compile_commands.json`)
-2. Serena (MCP server that gives Claude Code the clangd features as tools)
+2. Serena (MCP server that gives an MCP client the clangd features as tools)
 3. Universal Ctags + cscope (lightweight fallback, no build needed)
 
 ## 1. compile_commands.json
@@ -69,7 +69,7 @@ produce stray diagnostics; they are harmless.
 ## 3. Serena (MCP)
 
 [Serena](https://github.com/oraios/serena) exposes symbol search, references and
-symbol-level edits to Claude Code, backed by clangd that it downloads and manages.
+symbol-level edits to an MCP client, backed by clangd that it downloads and manages.
 It requires `compile_commands.json` in the repository root (section 1).
 The repository contains `.serena/project.yml` with `languages: [cpp]`.
 
@@ -83,22 +83,17 @@ serena init
 
 Do not install Serena through a plugin marketplace.
 
-### Connect to Claude Code
+### Connect an MCP client
 
-Per project (recommended), run inside the repository:
-
-```bash
-claude mcp add serena -- serena start-mcp-server --context claude-code --project "$(pwd)"
-```
-
-Or globally for all projects:
+Register the server in your MCP client with this command (per project is recommended; run it from the repository root):
 
 ```bash
-claude mcp add --scope user serena -- serena start-mcp-server --context claude-code --project-from-cwd
+serena start-mcp-server --project "$(pwd)"
 ```
 
-Or use the guided variant: `serena setup claude-code`.
-Check with `/mcp` inside Claude Code. If startup is slow, set `MCP_TIMEOUT=60000`.
+For a global entry that works in any project, use `--project-from-cwd` instead.
+Pick the Serena `--context` that matches your client (see the Serena docs).
+If startup is slow, raise the client's MCP startup timeout (for example `MCP_TIMEOUT=60000`).
 
 ### Index once (faster first queries)
 
@@ -114,7 +109,7 @@ A cloud container has no Xtensa toolchain, but clangd still works from the CI
 `compile-commands` artifact: run `tools/codenav/fetch_compile_commands.sh` with
 `IDF_PATH` and `IDF_TOOLS_PATH` pointed at any directory (system headers will be
 missing, project-level navigation works). Install Serena the same way
-(`uv tool install -p 3.13 serena-agent`) and add the same `claude mcp add` line.
+(`uv tool install -p 3.13 serena-agent`) and register the same server command in your client.
 
 ### Limits
 
@@ -148,6 +143,6 @@ Less precise than clangd: no macro or type resolution, name-based only.
 | Task | Tool |
 |------|------|
 | Definition, references, rename | clangd or Serena |
-| Claude navigates code by symbol | Serena |
+| An MCP client navigates code by symbol | Serena |
 | No toolchain, quick jump | ctags |
 | Who calls function X | Serena (`find_referencing_symbols`) or `cscope -dL -3 X` |

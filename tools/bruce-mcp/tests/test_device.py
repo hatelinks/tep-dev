@@ -28,9 +28,9 @@ def test_read_file(tools, dev):
 
 
 def test_read_file_with_hash_lines(tools, dev):
-    dev.files["/claude/n.md"] = b"# Title\n\n# \n"
-    dev.dirs.add("/claude")
-    assert tools.read_file("/claude/n.md")["content"] == "# Title\n\n# \n"
+    dev.files["/mcp/n.md"] = b"# Title\n\n# \n"
+    dev.dirs.add("/mcp")
+    assert tools.read_file("/mcp/n.md")["content"] == "# Title\n\n# \n"
 
 
 def test_read_too_big(tools, dev):
@@ -41,7 +41,7 @@ def test_read_too_big(tools, dev):
 
 
 def test_write_roundtrip(tools, dev):
-    text = "var a = 1;\r\nprintln(\"привет\");\n\n// конец\n"
+    text = "var a = 1;\r\nprintln(\"h\u00e9llo \u2713\");\n\n// end\n"
     r = tools.write_file("/scripts/new.js", text)
     assert r["verified"] is True, r
     assert dev.files["/scripts/new.js"] == text.encode()
@@ -91,8 +91,8 @@ def test_delete_guards(tools, danger_tools, dev):
 
 
 def test_mkdir(tools, dev):
-    assert tools.make_dir("/claude/sub")["created"] is True
-    assert tools.make_dir("/claude/sub")["created"] is False
+    assert tools.make_dir("/mcp/sub")["created"] is True
+    assert tools.make_dir("/mcp/sub")["created"] is False
     with pytest.raises(PolicyError):
         tools.make_dir("/other")
 
